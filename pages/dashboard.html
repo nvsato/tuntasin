@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#4F46E5">
+  <title>Beranda — Tuntasin</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/assets/icons/favicon-32.png" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/responsive.css">
+</head>
+<body>
+  <div id="app-shell">
+    <div class="loading-state" style="min-height:100dvh">
+      <div class="spinner"></div>
+      <span>Memuat Beranda...</span>
+    </div>
+  </div>
+
+  <script type="module">
+    import '/js/app.js';
+    import { requireAuth } from '/js/auth.js';
+    import { listTasks, listStudyPlans, updateTaskStatus } from '/js/storage.js';
+    import { getActivePriorityList } from '/js/priority.js';
+    import { computeProgressSummary } from '/js/progress.js';
+    import { renderTaskCard, openTaskFormModal, openTaskDetailModal } from '/js/tasks.js';
+    import { attachForegroundMessageListener } from '/js/notifications.js';
+    import {
+      ICONS,
+      renderAppShell,
+      getGreeting,
+      escapeHtml,
+      toJakartaDateKey,
+      formatTimeWib,
+      showToast,
+    } from '/js/ui.js';
+
+    const user = await requireAuth();
+    if (!user) throw new Error('Unauthorized');
+
+    attachForegroundMessageListener(user.uid);
+
+    async function renderDashboard() {
+      const [tasks, plans] = await Promise.all([
+        listTasks(user.uid),
+        listStudyPlans(user.uid),
+      ]);
+
+      const summary = computeProgressSummary(tasks);
+      const activePriority = getActivePriorityList(tasks);
+      const topTasks = activePriority.slice(0, 3);
+      const urgentCount = summary.overdue + summary.dueSoon;
+
+      const todayKey = toJakartaDateKey(new Date());
+      const todaySessions = plans.filter((p) => p.dateKey === todayKey);
+
+      renderAppShell({
+        activeNav: 'dashboard',
+        user,
+        showFab: true,
+        hasUrgentAlert: urgentCount > 0,
+      });
+
+      const content = document.getElementById('page-content');
+      content.className = 'page-content animate-in';
+
+      const attentionBanner =
+        summary.overdue > 0
+          ? `<div class="alert alert-danger" role="alert">
+              ${ICONS.alert}
+              <div style="flex:1">
+                <div class="alert-title">Ada ${summary.overdue} tugas yang melewati tenggat waktu!</div>
+                <div class="alert-body">Sebaiknya segera dikerjakan atau perbarui tenggatnya agar tidak menumpuk.</div>
+              </div>
+              <a href="/pages/priority.html" class="btn btn-danger-soft btn-sm">Lihat</a>
+            </div>`
+          : summary.dueSoon > 0
+            ? `<div class="alert alert-warning" role="alert">
+                ${ICONS.flame}
+                <div style="flex:1">
+                  <div class="alert-title">Ada ${summary.dueSoon} tugas yang mendekati tenggat (≤ 24 jam)</div>
+                  <div class="alert-body">Yuk cicil sekarang supaya tetap santai menjelang batas waktu.</div>
+                </div>
+                <a href="/pages/priority.html" class="btn btn-outline btn-sm">Prioritas</a>
+              </div>`
+            : '';
+
+      content.innerHTML = `
+        <section class="card-hero">
+          <div class="stack-sm" style="position:relative;z-index:1">
+            <div class="text-xs fw-600" style="opacity:0.88">Tuntasin • Atur Strategi, Tuntaskan Tugas</div>
+            <h1>${escapeHtml(getGreeting(user.displayName || user.name))}</h1>
+            <p>Sudah siap menyelesaikan tugas hari ini? ${
+              summary.total === 0
+                ? 'Mulai dengan mencatat tugas pertamamu.'
+                : `${summary.completed} dari ${summary.total} tugas sudah selesai (${summary.completionRate}%).`
+            }</p>
+            <div class="progress-track mt-2">
+              <div class="progress-fill" style="width:${summary.completionRate}%"></div>
+            </div>
+            <div class="row-wrap mt-2">
+              <button type="button" class="btn btn-white btn-sm" id="hero-add-task">
+                ${ICONS.plus} Tambah Tugas
+              </button>
+              <a href="/pages/schedule.html" class="btn btn-sm" style="background:rgba(255,255,255,0.16);color:#fff">
+                ${ICONS.schedule} Jadwal Belajar
+              </a>
+            </div>
+          </div>
+        </section>
+
+        ${attentionBanner}
+
+        <section class="stats-grid" aria-label="Ringkasan tugas">
+          <div class="stat-card">
+            <div class="stat-card-top">
+              <span class="stat-label">Total Tugas</span>
+              <span class="stat-icon" style="background:var(--primary-soft);color:var(--primary)">${ICONS.tasks}</span>
+            </div>
+            <div class="stat-value">${summary.total}</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-card-top">
+              <span class="stat-label">Belum Dikerjakan</span>
+              <span class="stat-icon" style="background:var(--surface-subtle);color:var(--text-secondary)">${ICONS.clock}</span>
+            </div>
+            <div class="stat-value">${summary.todo}</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-card-top">
+              <span class="stat-label">Sedang Dikerjakan</span>
+              <span class="stat-icon" style="background:var(--warning-soft);color:var(--warning-dark)">${ICONS.flame}</span>
+            </div>
+            <div class="stat-value">${summary.inProgress}</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-card-top">
+              <span class="stat-label">Selesai</span>
+              <span class="stat-icon" style="background:var(--success-soft);color:var(--success)">${ICONS.check}</span>
+            </div>
+            <div class="stat-value">${summary.completed}</div>
+          </div>
+        </section>
+
+        <div class="dashboard-grid">
+          <section class="stack-sm">
+            <div class="section-header">
+              <h2>Prioritas Utama untuk Kamu</h2>
+              <a href="/pages/priority.html" class="section-link">Lihat semua</a>
+            </div>
+            ${
+              topTasks.length
+                ? topTasks.map((t) => renderTaskCard(t, { showReason: true })).join('')
+                : `<div class="empty-state">
+                    <div class="empty-state-icon">${ICONS.tasks}</div>
+                    <h3>${summary.total === 0 ? 'Belum ada tugas yang ditambahkan.' : 'Semua tugas sudah selesai!'}</h3>
+                    <p>${
+                      summary.total === 0
+                        ? 'Yuk, tambahkan tugas pertamamu dan mulai atur strategi belajar!'
+                        : 'Kerja hebat! Istirahat sejenak atau catat tugas baru jika ada.'
+                    }</p>
+                    <button type="button" class="btn btn-primary btn-sm" id="empty-add-task">${ICONS.plus} Tambah Tugas</button>
+                  </div>`
+            }
+          </section>
+
+          <div class="stack-md">
+            <section class="card stack-sm">
+              <div class="section-header" style="margin-bottom:4px">
+                <h2>Jadwal Belajar Hari Ini</h2>
+                <a href="/pages/schedule.html" class="section-link">Atur</a>
+              </div>
+              ${
+                todaySessions.length
+                  ? todaySessions
+                      .map(
+                        (s) => `
+                        <div class="session-card ${s.status === 'done' ? 'done' : s.status === 'skipped' ? 'skipped' : ''}">
+                          <div class="session-time">
+                            ${escapeHtml(formatTimeWib(s.startAt))}<br>
+                            <span class="text-xs fw-600" style="opacity:0.75">${escapeHtml(formatTimeWib(s.endAt))}</span>
+                          </div>
+                          <div class="session-body">
+                            <div class="text-xs text-primary fw-600">${escapeHtml(s.subject)}</div>
+                            <div class="fw-700 text-sm">${escapeHtml(s.taskTitle)}</div>
+                            <div class="text-xs text-secondary mt-1">
+                              ${s.totalParts > 1 ? `Sesi ${s.partIndex}/${s.totalParts} • ` : ''}${s.durationMinutes} menit
+                            </div>
+                          </div>
+                        </div>`
+                      )
+                      .join('')
+                  : `<p class="text-sm text-secondary">Belum ada sesi belajar untuk hari ini. Susun jadwal otomatis agar waktumu lebih teratur.</p>
+                     <a href="/pages/schedule.html" class="btn btn-soft btn-sm">Buat Jadwal Belajar</a>`
+              }
+            </section>
+
+            <section class="card stack-sm">
+              <div class="section-header" style="margin-bottom:4px">
+                <h2>Ringkasan Progres</h2>
+                <a href="/pages/progress.html" class="section-link">Detail</a>
+              </div>
+              <div class="row-between text-sm">
+                <span class="text-secondary">Penyelesaian keseluruhan</span>
+                <strong>${summary.completionRate}%</strong>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" style="width:${summary.completionRate}%"></div>
+              </div>
+              <div class="row-between text-xs text-secondary mt-1">
+                <span>${summary.highPriority} prioritas utama</span>
+                <span>${summary.dueSoon} mendekati tenggat</span>
+              </div>
+            </section>
+          </div>
+        </div>
+      `;
+
+      const openAdd = () => openTaskFormModal({ uid: user.uid, onSaved: renderDashboard });
+      document.getElementById('hero-add-task')?.addEventListener('click', openAdd);
+      document.getElementById('empty-add-task')?.addEventListener('click', openAdd);
+
+      content.querySelectorAll('[data-action="detail"]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const task = tasks.find((t) => t.id === btn.dataset.taskId);
+          if (task) openTaskDetailModal({ uid: user.uid, task, onChanged: renderDashboard });
+        });
+      });
+
+      content.querySelectorAll('[data-action="complete"]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          await updateTaskStatus(user.uid, btn.dataset.taskId, 'completed');
+          showToast({ title: 'Tugas ditandai selesai!', message: 'Mantap, satu tugas lagi tuntas.', type: 'success' });
+          renderDashboard();
+        });
+      });
+
+      content.querySelectorAll('[data-action="reopen"]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          await updateTaskStatus(user.uid, btn.dataset.taskId, 'todo');
+          showToast({ title: 'Tugas dibuka kembali', type: 'info' });
+          renderDashboard();
+        });
+      });
+    }
+
+    await renderDashboard();
+  </script>
+</body>
+</html>

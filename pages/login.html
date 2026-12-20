@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#4F46E5">
+  <title>Selamat Datang — Tuntasin</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/assets/icons/favicon-32.png" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/components.css">
+</head>
+<body class="auth-page">
+  <main class="auth-container animate-in">
+    <div class="auth-brand">
+      <img src="/assets/icons/icon-192.png" alt="Logo Tuntasin">
+      <h1>Tuntasin</h1>
+      <span class="auth-slogan">Atur Strategi, Tuntaskan Tugas</span>
+    </div>
+
+    <div id="local-mode-banner" class="mode-banner warning hidden">
+      <span><strong>Mode Uji Coba Lokal:</strong> Firebase belum dikonfigurasi. Nama &amp; data hanya disimpan sebagai simulasi di browser/perangkat ini.</span>
+    </div>
+
+    <section class="auth-card">
+      <h2>Halo, selamat datang!</h2>
+      <p class="auth-subtitle">Cukup kenalkan nama panggilanmu untuk mulai mencatat tugas, melihat prioritas, dan menyusun jadwal belajar.</p>
+
+      <div id="entry-alert" class="alert alert-danger mb-3 hidden" role="alert">
+        <div class="alert-body" id="entry-alert-text"></div>
+      </div>
+
+      <form id="entry-form" novalidate>
+        <div class="form-group">
+          <label class="form-label" for="display-name">Nama panggilan kamu</label>
+          <input
+            id="display-name"
+            name="displayName"
+            class="input"
+            type="text"
+            minlength="2"
+            maxlength="50"
+            autocomplete="given-name"
+            placeholder="Contoh: Nadia"
+            required
+          >
+          <div class="form-hint" id="name-hint">Cukup 2–50 karakter. Nama bisa diubah kapan saja di Profil.</div>
+        </div>
+
+        <button type="submit" class="btn btn-primary w-full" id="entry-submit">Mulai Sekarang</button>
+      </form>
+
+      <p class="auth-footer" style="font-size:0.84rem">
+        Tanpa email dan password. Langsung mulai mengatur tugasmu!
+      </p>
+    </section>
+  </main>
+
+  <script type="module">
+    import '/js/app.js';
+    import { redirectIfAuthenticated, startWithDisplayName, mapAuthError } from '/js/auth.js';
+    import { getBackendMode } from '/js/storage.js';
+
+    if (getBackendMode() === 'local') {
+      document.getElementById('local-mode-banner').classList.remove('hidden');
+    }
+
+    await redirectIfAuthenticated();
+
+    const alertBox = document.getElementById('entry-alert');
+    const alertText = document.getElementById('entry-alert-text');
+    const form = document.getElementById('entry-form');
+    const nameInput = document.getElementById('display-name');
+    const submitBtn = document.getElementById('entry-submit');
+
+    const showErr = (msg) => {
+      alertText.textContent = msg;
+      alertBox.classList.remove('hidden');
+      nameInput.classList.add('invalid');
+    };
+
+    nameInput.addEventListener('input', () => {
+      nameInput.classList.remove('invalid');
+      alertBox.classList.add('hidden');
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      alertBox.classList.add('hidden');
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Menyiapkan ruang belajarmu...';
+
+      try {
+        await startWithDisplayName(nameInput.value);
+        window.location.replace('/pages/dashboard.html');
+      } catch (err) {
+        showErr(mapAuthError(err));
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Mulai Sekarang';
+      }
+    });
+  </script>
+</body>
+</html>

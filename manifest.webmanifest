@@ -1,0 +1,53 @@
+{
+  "name": "Tuntasin — Atur Strategi, Tuntaskan Tugas",
+  "short_name": "Tuntasin",
+  "description": "Aplikasi pengelolaan tugas, rekomendasi prioritas, jadwal belajar, dan pengingat pintar untuk siswa SMP.",
+  "lang": "id",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#4F46E5",
+  "background_color": "#F8FAFC",
+  "categories": ["education", "productivity"],
+  "icons": [
+    {
+      "src": "/assets/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Tambah Tugas",
+      "short_name": "Tugas Baru",
+      "url": "/pages/tasks.html?new=1",
+      "icons": [{ "src": "/assets/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Lihat Prioritas",
+      "short_name": "Prioritas",
+      "url": "/pages/priority.html",
+      "icons": [{ "src": "/assets/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Jadwal Belajar",
+      "short_name": "Jadwal",
+      "url": "/pages/schedule.html",
+      "icons": [{ "src": "/assets/icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}

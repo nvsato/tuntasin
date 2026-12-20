@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#4F46E5">
+  <title>Daftar Tugas — Tuntasin</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/assets/icons/favicon-32.png" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/responsive.css">
+</head>
+<body>
+  <div id="app-shell">
+    <div class="loading-state" style="min-height:100dvh">
+      <div class="spinner"></div>
+      <span>Memuat daftar tugas...</span>
+    </div>
+  </div>
+
+  <script type="module">
+    import '/js/app.js';
+    import { requireAuth } from '/js/auth.js';
+    import { listTasks, updateTaskStatus } from '/js/storage.js';
+    import { DIFFICULTY_LEVELS, DEFAULT_SUBJECTS, toEpochMs } from '/js/priority.js';
+    import { renderTaskCard, openTaskFormModal, openTaskDetailModal } from '/js/tasks.js';
+    import { attachForegroundMessageListener } from '/js/notifications.js';
+    import { ICONS, renderAppShell, escapeHtml, showToast } from '/js/ui.js';
+
+    const user = await requireAuth();
+    if (!user) throw new Error('Unauthorized');
+
+    attachForegroundMessageListener(user.uid);
+
+    const state = {
+      tasks: [],
+      search: '',
+      subject: 'all',
+      status: 'all',
+      difficulty: 'all',
+      sort: 'deadline',
+    };
+
+    const params = new URLSearchParams(window.location.search);
+    let initialDeepLinkHandled = false;
+
+    async function loadAndRender() {
+      state.tasks = await listTasks(user.uid);
+      const hasUrgent = state.tasks.some((t) => t.status !== 'completed' && (t.isOverdue || t.isDueSoon));
+
+      if (!document.querySelector('.sidebar')) {
+        renderAppShell({ activeNav: 'tasks', user, showFab: true, hasUrgentAlert: hasUrgent });
+        buildShellContent();
+      }
+      renderFilteredList();
+
+      if (!initialDeepLinkHandled) {
+        initialDeepLinkHandled = true;
+        if (params.get('new') === '1') {
+          openTaskFormModal({ uid: user.uid, onSaved: loadAndRender });
+          history.replaceState(null, '', '/pages/tasks.html');
+        } else if (params.get('taskId')) {
+          const found = state.tasks.find((t) => t.id === params.get('taskId'));
+          if (found) openTaskDetailModal({ uid: user.uid, task: found, onChanged: loadAndRender });
+        }
+      }
+    }
+
+    function buildShellContent() {
+      const subjects = Array.from(new Set([...DEFAULT_SUBJECTS, ...state.tasks.map((t) => t.subject)])).filter(Boolean);
+      const content = document.getElementById('page-content');
+      content.className = 'page-content animate-in';
+      content.innerHTML = `
+        <header class="page-header">
+          <div>
+            <h1>Daftar Tugas</h1>
+            <p>Catat, cari, dan atur seluruh tugas sekolahmu di satu tempat.</p>
+          </div>
+          <button type="button" class="btn btn-primary" id="btn-add-task">
+            ${ICONS.plus} Tambah Tugas
+          </button>
+        </header>
+
+        <section class="card filter-bar" aria-label="Pencarian dan penyaring tugas">
+          <div class="search-wrap">
+            ${ICONS.search}
+            <input type="search" id="f-search" class="input" placeholder="Cari nama tugas atau mata pelajaran...">
+          </div>
+          <div class="filter-bar-row">
+            <select id="f-subject" class="select" aria-label="Filter mata pelajaran">
+              <option value="all">Semua mapel</option>
+              ${subjects.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('')}
+            </select>
+            <select id="f-status" class="select" aria-label="Filter status">
+              <option value="all">Semua status</option>
+              <option value="todo">Belum Dikerjakan</option>
+              <option value="in_progress">Sedang Dikerjakan</option>
+              <option value="completed">Selesai</option>
+            </select>
+            <select id="f-difficulty" class="select" aria-label="Filter tingkat kesulitan">
+              <option value="all">Semua kesulitan</option>
+              ${DIFFICULTY_LEVELS.map((d) => `<option value="${d.code}">${escapeHtml(d.label)}</option>`).join('')}
+            </select>
+            <select id="f-sort" class="select" aria-label="Urutkan tugas">
+              <option value="deadline">Urut: Tenggat terdekat</option>
+              <option value="priority">Urut: Prioritas tertinggi</option>
+            </select>
+          </div>
+        </section>
+
+        <div id="tasks-count" class="text-sm text-secondary fw-600"></div>
+        <section id="tasks-list" class="task-list-grid"></section>
+      `;
+
+      document.getElementById('btn-add-task').addEventListener('click', () => {
+        openTaskFormModal({ uid: user.uid, onSaved: loadAndRender });
+      });
+
+      document.getElementById('f-search').addEventListener('input', (e) => {
+        state.search = e.target.value.trim().toLowerCase();
+        renderFilteredList();
+      });
+      document.getElementById('f-subject').addEventListener('change', (e) => {
+        state.subject = e.target.value;
+        renderFilteredList();
+      });
+      document.getElementById('f-status').addEventListener('change', (e) => {
+        state.status = e.target.value;
+        renderFilteredList();
+      });
+      document.getElementById('f-difficulty').addEventListener('change', (e) => {
+        state.difficulty = e.target.value;
+        renderFilteredList();
+      });
+      document.getElementById('f-sort').addEventListener('change', (e) => {
+        state.sort = e.target.value;
+        renderFilteredList();
+      });
+    }
+
+    function renderFilteredList() {
+      let filtered = [...state.tasks];
+      if (state.search) {
+        filtered = filtered.filter(
+          (t) =>
+            t.title.toLowerCase().includes(state.search) ||
+            t.subject.toLowerCase().includes(state.search) ||
+            (t.description || '').toLowerCase().includes(state.search)
+        );
+      }
+      if (state.subject !== 'all') filtered = filtered.filter((t) => t.subject === state.subject);
+      if (state.status !== 'all') filtered = filtered.filter((t) => t.status === state.status);
+      if (state.difficulty !== 'all') filtered = filtered.filter((t) => t.difficultyLevel === state.difficulty);
+
+      filtered.sort((a, b) => {
+        if (state.sort === 'priority') {
+          if (a.status === 'completed' && b.status !== 'completed') return 1;
+          if (b.status === 'completed' && a.status !== 'completed') return -1;
+          if (Math.abs(b.priorityScore - a.priorityScore) > 0.0001) {
+            return b.priorityScore - a.priorityScore;
+          }
+        }
+        return toEpochMs(a.dueAt) - toEpochMs(b.dueAt);
+      });
+
+      const countEl = document.getElementById('tasks-count');
+      const listEl = document.getElementById('tasks-list');
+      countEl.textContent = filtered.length
+        ? `Menampilkan ${filtered.length} dari ${state.tasks.length} tugas`
+        : '';
+
+      if (!filtered.length) {
+        listEl.className = '';
+        listEl.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-state-icon">${ICONS.tasks}</div>
+            <h3>${state.tasks.length === 0 ? 'Belum ada tugas yang ditambahkan.' : 'Tugas tidak ditemukan.'}</h3>
+            <p>${
+              state.tasks.length === 0
+                ? 'Yuk, tambahkan tugas pertamamu dan mulai atur strategi belajar!'
+                : 'Coba ubah kata kunci pencarian atau filter yang dipilih.'
+            }</p>
+            ${
+              state.tasks.length === 0
+                ? `<button type="button" class="btn btn-primary btn-sm" id="empty-add">${ICONS.plus} Tambah Tugas</button>`
+                : ''
+            }
+          </div>
+        `;
+        document.getElementById('empty-add')?.addEventListener('click', () => {
+          openTaskFormModal({ uid: user.uid, onSaved: loadAndRender });
+        });
+        return;
+      }
+
+      listEl.className = 'task-list-grid';
+      listEl.innerHTML = filtered.map((t) => renderTaskCard(t)).join('');
+
+      listEl.querySelectorAll('[data-action="detail"]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const found = state.tasks.find((t) => t.id === btn.dataset.taskId);
+          if (found) openTaskDetailModal({ uid: user.uid, task: found, onChanged: loadAndRender });
+        });
+      });
+
+      listEl.querySelectorAll('[data-action="complete"]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          await updateTaskStatus(user.uid, btn.dataset.taskId, 'completed');
+          showToast({ title: 'Tugas selesai!', type: 'success' });
+          loadAndRender();
+        });
+      });
+
+      listEl.querySelectorAll('[data-action="reopen"]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          await updateTaskStatus(user.uid, btn.dataset.taskId, 'todo');
+          showToast({ title: 'Tugas dibuka kembali', type: 'info' });
+          loadAndRender();
+        });
+      });
+    }
+
+    await loadAndRender();
+  </script>
+</body>
+</html>

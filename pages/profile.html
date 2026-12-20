@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#4F46E5">
+  <title>Profil & Pengaturan — Tuntasin</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/assets/icons/favicon-32.png" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/responsive.css">
+</head>
+<body>
+  <div id="app-shell">
+    <div class="loading-state" style="min-height:100dvh">
+      <div class="spinner"></div>
+      <span>Memuat profil...</span>
+    </div>
+  </div>
+
+  <script type="module">
+    import { setupInstallPrompt, triggerInstallPrompt, isStandalonePwa } from '/js/app.js';
+    import { requireAuth, handleStartNewIdentity, ACCOUNT_LINKING_AVAILABLE } from '/js/auth.js';
+    import { getBackendMode, updateUserProfile, getPreferences, savePreferences, listDevices } from '/js/storage.js';
+    import { DAY_LABELS } from '/js/schedule.js';
+    import { renderNotificationSettingsSection } from '/js/notification-settings.js';
+    import { attachForegroundMessageListener, getDeviceId, disableDevicePush } from '/js/notifications.js';
+    import { ICONS, renderAppShell, escapeHtml, getInitials, showToast } from '/js/ui.js';
+
+    const user = await requireAuth();
+    if (!user) throw new Error('Unauthorized');
+
+    attachForegroundMessageListener(user.uid);
+    const [prefs, devices] = await Promise.all([
+      getPreferences(user.uid),
+      listDevices(user.uid),
+    ]);
+    const mode = getBackendMode();
+    const displayName = user.displayName || user.name || 'Siswa';
+    const currentDeviceId = getDeviceId();
+    const shortUid = user.uid ? `${user.uid.slice(0, 8)}…${user.uid.slice(-4)}` : '-';
+
+    renderAppShell({ activeNav: 'profile', user, showFab: false });
+
+    const content = document.getElementById('page-content');
+    content.className = 'page-content animate-in';
+
+    content.innerHTML = `
+      <header class="page-header">
+        <div>
+          <h1>Profil &amp; Pengaturan</h1>
+          <p>Kelola nama panggilan, informasi perangkat, preferensi waktu belajar, dan pengingatmu.</p>
+        </div>
+      </header>
+
+      <section class="card">
+        <div class="row" style="gap:14px;flex-wrap:wrap">
+          <div class="avatar" id="profile-avatar">${escapeHtml(getInitials(displayName))}</div>
+          <div style="flex:1;min-width:180px">
+            <h2 id="profile-display-name">${escapeHtml(displayName)}</h2>
+            <p class="text-sm text-secondary mt-1">ID Akun: <code style="font-size:0.8rem">${escapeHtml(shortUid)}</code></p>
+            <div class="row-wrap mt-2">
+              <span class="badge ${mode === 'firebase' ? 'badge-success' : 'badge-warning'}">
+                ${mode === 'firebase' ? 'Akun Anonim Terhubung' : 'Mode Uji Coba Lokal'}
+              </span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="two-col-grid">
+        <section class="card stack-sm">
+          <h2>Nama Panggilan &amp; Info Akun</h2>
+          <form id="profile-form" class="stack-sm">
+            <div class="form-group" style="margin-bottom:0">
+              <label class="form-label" for="prof-name">Ubah nama panggilan</label>
+              <input id="prof-name" class="input" type="text" minlength="2" maxlength="50" value="${escapeHtml(displayName)}" required>
+              <div class="form-hint">Nama ini hanya untuk sapaan dan tampilan. Mengubah nama tidak mengubah kepemilikan tugasmu.</div>
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">Simpan Nama Panggilan</button>
+          </form>
+
+          <hr style="border:none;border-top:1px solid var(--border);margin:8px 0">
+
+          <div class="alert alert-info">
+            <div class="alert-body">
+              <strong>Tentang Pemulihan Akun:</strong>
+              ${
+                ACCOUNT_LINKING_AVAILABLE
+                  ? 'Kamu dapat menautkan akun ini ke metode login lain agar data dapat dibuka di perangkat berbeda.'
+                  : mode === 'firebase'
+                    ? 'Saat ini akun anonim kamu terikat pada sesi perangkat/browser ini. Fitur menautkan akun untuk pindah perangkat belum tersedia pada versi ini.'
+                    : 'Mode Uji Coba Lokal hanya menyimpan data di browser perangkat ini dan bukan autentikasi Firebase.'
+              }
+            </div>
+          </div>
+
+          <a href="/pages/progress.html" class="list-link">
+            <div class="row">
+              ${ICONS.progress}
+              <div>
+                <div class="fw-700 text-sm">Progres Belajar</div>
+                <div class="text-xs text-secondary">Lihat grafik dan persentase tugas selesai</div>
+              </div>
+            </div>
+            ${ICONS.chevronRight}
+          </a>
+
+          <div id="install-pwa-box" class="list-link hidden" style="cursor:pointer">
+            <div class="row">
+              ${ICONS.tasks}
+              <div>
+                <div class="fw-700 text-sm">Pasang Tuntasin di Perangkat</div>
+                <div class="text-xs text-secondary">Akses lebih cepat langsung dari layar utama</div>
+              </div>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-install-pwa">Pasang</button>
+          </div>
+          ${
+            isStandalonePwa()
+              ? `<p class="text-xs text-success fw-600">Tuntasin sudah berjalan sebagai aplikasi terpasang.</p>`
+              : ''
+          }
+        </section>
+
+        <section class="card stack-sm">
+          <h2>Preferensi Belajar</h2>
+          <form id="profile-prefs-form" class="stack-sm">
+            <div>
+              <span class="form-label" style="display:block;margin-bottom:8px">Hari belajar</span>
+              <div class="day-picker">
+                ${DAY_LABELS.map(
+                  (d) => `
+                  <label class="day-pill">
+                    <input type="checkbox" name="studyDays" value="${d.value}" ${(prefs.studyDays || []).includes(d.value) ? 'checked' : ''}>
+                    ${d.short}
+                  </label>`
+                ).join('')}
+              </div>
+            </div>
+            <div class="form-grid-2">
+              <div class="form-group" style="margin-bottom:0">
+                <label class="form-label" for="pp-start">Jam mulai (WIB)</label>
+                <input id="pp-start" name="startTime" type="time" class="input" value="${escapeHtml(prefs.startTime)}">
+              </div>
+              <div class="form-group" style="margin-bottom:0">
+                <label class="form-label" for="pp-end">Jam selesai (WIB)</label>
+                <input id="pp-end" name="endTime" type="time" class="input" value="${escapeHtml(prefs.endTime)}">
+              </div>
+            </div>
+            <div class="form-grid-2">
+              <div class="form-group" style="margin-bottom:0">
+                <label class="form-label" for="pp-session">Durasi sesi (mnt)</label>
+                <input id="pp-session" name="sessionMinutes" type="number" min="15" max="180" step="5" class="input" value="${prefs.sessionMinutes}">
+              </div>
+              <div class="form-group" style="margin-bottom:0">
+                <label class="form-label" for="pp-break">Istirahat (mnt)</label>
+                <input id="pp-break" name="breakMinutes" type="number" min="0" max="60" step="5" class="input" value="${prefs.breakMinutes}">
+              </div>
+            </div>
+            <button type="submit" class="btn btn-soft btn-sm">Simpan Preferensi Belajar</button>
+          </form>
+        </section>
+      </div>
+
+      <section class="card stack-sm" id="devices-info">
+        <h2>Informasi Perangkat</h2>
+        <p class="text-sm text-secondary">
+          Perangkat ini dikenali dengan kode lokal <code style="font-size:0.8rem">${escapeHtml(currentDeviceId.slice(0, 12))}</code>.
+        </p>
+        ${
+          devices.length
+            ? `<div class="stack-xs">
+                ${devices
+                  .map(
+                    (d) => `
+                    <div class="row-between card" style="padding:10px 12px;background:var(--bg)">
+                      <div>
+                        <div class="fw-600 text-sm">${escapeHtml(d.platform || 'Browser Web')} ${d.id === currentDeviceId ? '<span class="badge badge-primary" style="margin-left:6px">Perangkat ini</span>' : ''}</div>
+                        <div class="text-xs text-secondary">${d.enabled !== false ? 'Terdaftar untuk pengingat' : 'Nonaktif'}</div>
+                      </div>
+                      ${d.id === currentDeviceId ? `<button type="button" class="btn btn-outline btn-sm" id="btn-unlink-this-device">Hapus</button>` : ''}
+                    </div>`
+                  )
+                  .join('')}
+              </div>`
+            : `<p class="text-xs text-secondary">Belum ada perangkat yang terdaftar menerima pengingat latar belakang.</p>`
+        }
+      </section>
+
+      <section class="card" id="notifications">
+        <h2 class="mb-3">Pengaturan Notifikasi &amp; Suara</h2>
+        <div id="notif-settings-slot">
+          <div class="loading-state"><div class="spinner"></div></div>
+        </div>
+      </section>
+
+      <section class="card stack-xs" id="firebase-status">
+        <h2>Status Koneksi &amp; Panduan Penyiapan</h2>
+        <p class="text-sm text-secondary">
+          ${
+            mode === 'firebase'
+              ? 'Tuntasin sudah terhubung dengan Firebase Anonymous Authentication dan Cloud Firestore. Identitas unikmu dikelola otomatis di belakang layar.'
+              : 'Saat ini Tuntasin berjalan dalam <strong>Mode Uji Coba Lokal</strong> karena nilai konfigurasi pada <code>js/firebase-config.js</code> belum diisi. Untuk mengaktifkan akun anonim Firebase, sinkronisasi cloud, dan pengingat latar belakang, ikuti panduan pada <code>README.md</code>.'
+          }
+        </p>
+        <p class="text-xs text-secondary mt-1">
+          Tuntasin mengumpulkan data seminimal mungkin (hanya nama panggilan dan catatan tugasmu). Kamu dapat mematikan pengingat atau menghapus perangkat ini kapan saja.
+        </p>
+      </section>
+
+      <section class="card stack-sm" style="border-color:var(--danger-border);background:var(--danger-soft)">
+        <h2 style="color:var(--danger-dark)">Sesi &amp; Identitas Perangkat</h2>
+        <p class="text-sm" style="color:#7F1D1D">
+          Sesi kamu disimpan otomatis di perangkat ini supaya kamu tidak perlu memasukkan nama berulang kali. Jangan mengakhiri sesi jika kamu masih ingin mengakses tugas yang tersimpan.
+        </p>
+        <div>
+          <button type="button" class="btn btn-danger-soft btn-sm" id="btn-new-session">
+            ${ICONS.logout} Akhiri Sesi &amp; Mulai Identitas Baru
+          </button>
+        </div>
+      </section>
+    `;
+
+    await renderNotificationSettingsSection(document.getElementById('notif-settings-slot'), user.uid);
+
+    document.getElementById('btn-new-session').addEventListener('click', () => {
+      handleStartNewIdentity(mode);
+    });
+
+    document.getElementById('btn-unlink-this-device')?.addEventListener('click', async () => {
+      await disableDevicePush(user.uid);
+      showToast({ title: 'Perangkat dihapus dari daftar pengingat', type: 'info' });
+      window.location.reload();
+    });
+
+    document.getElementById('profile-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const updated = await updateUserProfile(user.uid, {
+          displayName: document.getElementById('prof-name').value,
+        });
+        document.getElementById('profile-display-name').textContent = updated.displayName;
+        document.getElementById('profile-avatar').textContent = getInitials(updated.displayName);
+        showToast({ title: 'Nama panggilan diperbarui', type: 'success' });
+      } catch (err) {
+        showToast({ title: 'Gagal memperbarui nama', message: err.message, type: 'danger' });
+      }
+    });
+
+    document.getElementById('profile-prefs-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      const studyDays = Array.from(form.querySelectorAll('input[name="studyDays"]:checked')).map((el) => Number(el.value));
+      if (!studyDays.length) {
+        showToast({ title: 'Pilih minimal 1 hari belajar', type: 'warning' });
+        return;
+      }
+      if (form.endTime.value <= form.startTime.value) {
+        showToast({ title: 'Jam selesai harus lebih lambat dari jam mulai', type: 'warning' });
+        return;
+      }
+      await savePreferences(user.uid, {
+        studyDays,
+        startTime: form.startTime.value,
+        endTime: form.endTime.value,
+        sessionMinutes: Number(form.sessionMinutes.value) || 45,
+        breakMinutes: Number(form.breakMinutes.value) || 10,
+        planningDays: 7,
+      });
+      showToast({ title: 'Preferensi belajar tersimpan', type: 'success' });
+    });
+
+    setupInstallPrompt((available) => {
+      document.getElementById('install-pwa-box').classList.toggle('hidden', !available);
+    });
+    document.getElementById('btn-install-pwa')?.addEventListener('click', async () => {
+      const choice = await triggerInstallPrompt();
+      if (choice.outcome === 'accepted') {
+        showToast({ title: 'Terima kasih! Tuntasin sedang dipasang.', type: 'success' });
+      }
+    });
+  </script>
+</body>
+</html>

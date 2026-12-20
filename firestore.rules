@@ -1,0 +1,475 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Tuntasin Student Task Manager & Study Planner
+// ===============================================================
+//
+// Authentication Model:
+//   - Name-Only Entry backed by Firebase Anonymous Authentication.
+//   - Identity is keyed strictly by Firebase Auth UID (never displayName).
+//   - Anonymous users do NOT have an email field.
+//
+// Collection: users/{uid}
+// Document ID: Firebase Auth UID
+// Access: Read/create/update by authenticated owner only. No client delete.
+// Fields:
+//   - uid: string (required, == uid path param && == request.auth.uid, immutable on update)
+//   - displayName: string (required, 2..50 chars, trimmed length >= 2)
+//   - authType: string (required, strictly 'anonymous', immutable on update)
+//   - grade: string (optional, 0..60 chars)
+//   - createdAt: timestamp (required on create, == request.time, immutable on update)
+//   - updatedAt: timestamp (required, == request.time)
+//   - lastLoginAt: timestamp (required, == request.time on create and whenever updated)
+//
+// Subcollection: users/{uid}/tasks/{taskId}
+// Document ID: Auto-generated task ID
+// Access: Full CRUD by authenticated owner only.
+// Client Query: orderBy('dueAt', 'asc')
+// Fields:
+//   - title: string (required, 1..200 chars)
+//   - subject: string (required, 1..80 chars)
+//   - description: string (optional, 0..2000 chars)
+//   - dueAt: timestamp (required)
+//   - difficultyLevel: string (required, strictly one of ['very_easy', 'easy', 'hard', 'very_hard'])
+//   - difficultyScore: int (required, strictly matching difficultyLevel: 1/2/3/4)
+//   - estimatedMinutes: number (required, 5..1440)
+//   - priorityScore: number (required, 1.0..4.0)
+//   - priorityCategory: string (required, one of ['Prioritas Utama', 'Prioritas Berikutnya', 'Prioritas Rendah'])
+//   - status: string (required, one of ['todo', 'in_progress', 'completed'])
+//   - createdAt: timestamp (required on create, == request.time, immutable on update)
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Subcollection: users/{uid}/studyPlans/{planId}
+// Document ID: Auto-generated plan session ID
+// Access: Full CRUD by authenticated owner only.
+// Client Query: orderBy('startAt', 'asc')
+// Fields:
+//   - taskId: string (required, 1..128 chars, immutable on update)
+//   - taskTitle: string (required, 1..200 chars)
+//   - subject: string (required, 1..80 chars)
+//   - priorityCategory: string (required, one of ['Prioritas Utama', 'Prioritas Berikutnya', 'Prioritas Rendah'])
+//   - partIndex: int (optional, 1..1000; if paired with totalParts, <= totalParts)
+//   - totalParts: int (optional, 1..1000)
+//   - dateKey: string (required, YYYY-MM-DD format; regex checks format, not calendar edge dates like Feb 30)
+//   - startAt: timestamp (required)
+//   - endAt: timestamp (required, must be > startAt)
+//   - durationMinutes: number (required, 15..180)
+//   - status: string (required, one of ['scheduled', 'done', 'skipped'])
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Subcollection: users/{uid}/studySessions/{sessionId}
+// Document ID: Auto-generated study session ID
+// Access: Full CRUD by authenticated owner only.
+// Fields:
+//   - taskId: string (required, 1..128 chars, immutable on update)
+//   - planId: string (optional, 1..128 chars)
+//   - subject: string (optional, 0..80 chars)
+//   - startAt: timestamp (required)
+//   - endAt: timestamp (optional, must be > startAt when present)
+//   - durationMinutes: number (required, 1..360)
+//   - status: string (required, one of ['scheduled', 'active', 'done', 'skipped'])
+//   - notes: string (optional, 0..500 chars)
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Subcollection: users/{uid}/settings/{settingId}
+// Allowed Document IDs: 'preferences' and 'notifications' ONLY.
+// Access: Read/create/update by authenticated owner only. No client delete.
+// Partial merges supported: each setting field is validated when present,
+// while unknown keys, oversized payloads, and invalid types/ranges are rejected.
+//   preferences fields:
+//     - studyDays: list<int> (optional, 1..7 items, subset of [0,1,2,3,4,5,6])
+//     - startTime: string (optional, HH:MM 24h)
+//     - endTime: string (optional, HH:MM 24h; > startTime when both present)
+//     - sessionMinutes: number (optional, 15..180)
+//     - breakMinutes: number (optional, 0..60)
+//     - planningDays: number (optional, 1..14)
+//     - timezone: string (optional, 1..64 chars)
+//     - updatedAt: timestamp (required, == request.time)
+//   notifications fields:
+//     - enabled: bool (optional)
+//     - deadlineReminders: bool (optional)
+//     - deadlineOffsetsHours: list<int> (optional, <= 10 items, subset of [1,2,3,4,6,12,24,48,72,168])
+//     - priorityAlerts: bool (optional)
+//     - overdueReminders: bool (optional)
+//     - overdueFrequencyHours: number (optional, 1..168)
+//     - studySessionReminders: bool (optional)
+//     - studySessionOffsetMinutes: number (optional, 1..120)
+//     - foregroundSound: bool (optional)
+//     - soundTone: string (optional, one of ['gentle', 'chime', 'pop'])
+//     - vibration: bool (optional)
+//     - quietHoursEnabled: bool (optional)
+//     - quietStart: string (optional, HH:MM 24h)
+//     - quietEnd: string (optional, HH:MM 24h; may cross midnight)
+//     - allowCriticalInQuietHours: bool (optional)
+//     - updatedAt: timestamp (required, == request.time)
+//
+// Subcollection: users/{uid}/devices/{deviceId}
+// Document ID: Client device ID (1..128 chars)
+// Access: Full CRUD by authenticated owner only.
+// Fields:
+//   - token: string (required, 20..4096 chars)
+//   - platform: string (optional, 0..80 chars)
+//   - userAgentShort: string (optional, 0..200 chars)
+//   - enabled: bool (required)
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Collection: notificationLogs/{logId}
+// Access: Exclusively managed by Cloud Functions Admin SDK.
+// All client reads and writes are denied.
+//
+// Assumptions:
+//   - All client writes set createdAt/updatedAt/lastLoginAt via serverTimestamp() (== request.time).
+//   - Parent user doc existence is not re-checked on subcollection writes to avoid
+//     extra billable reads and keep valid batch/test seeding smooth.
+//   - Client UI never reads or writes notificationLogs; Admin SDK bypasses rules.
+//   - Tasks may transition freely across ['todo', 'in_progress', 'completed']
+//     (e.g., quick-complete checkbox or reopening a completed task).
+//   - Study sessions may transition across ['scheduled', 'active', 'done', 'skipped'].
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.uid;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalStringField(data, field, minLen, maxLen) {
+      return !(field in data) || isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidDateKey(dateKey) {
+      return dateKey is string &&
+        dateKey.matches("^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$");
+    }
+
+    function isValidTimeHHMM(timeStr) {
+      return timeStr is string &&
+        timeStr.matches("^([01]\\d|2[0-3]):[0-5]\\d$");
+    }
+
+    function isValidPriorityCategory(category) {
+      return category in ['Prioritas Utama', 'Prioritas Berikutnya', 'Prioritas Rendah'];
+    }
+
+    function isValidDifficultyPair(level, score) {
+      return score is int && (
+        (level == 'very_easy' && score == 1) ||
+        (level == 'easy' && score == 2) ||
+        (level == 'hard' && score == 3) ||
+        (level == 'very_hard' && score == 4)
+      );
+    }
+
+    function isServerTime(ts) {
+      return ts is timestamp && ts == request.time;
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidUser(data, uid) {
+      return hasOnlyAllowedFields([
+          'uid', 'displayName', 'authType', 'grade',
+          'createdAt', 'updatedAt', 'lastLoginAt'
+        ]) &&
+        hasRequiredFields([
+          'uid', 'displayName', 'authType',
+          'createdAt', 'updatedAt', 'lastLoginAt'
+        ]) &&
+        data.uid is string &&
+        data.uid == uid &&
+        data.uid == request.auth.uid &&
+        isValidString(data.displayName, 2, 50) &&
+        data.displayName.trim().size() >= 2 &&
+        data.authType is string &&
+        data.authType == 'anonymous' &&
+        isValidOptionalStringField(data, 'grade', 0, 60) &&
+        data.createdAt is timestamp &&
+        isServerTime(data.updatedAt) &&
+        data.lastLoginAt is timestamp;
+    }
+
+    function isValidTask(data) {
+      return hasOnlyAllowedFields([
+          'title', 'subject', 'description', 'dueAt',
+          'difficultyLevel', 'difficultyScore', 'estimatedMinutes',
+          'priorityScore', 'priorityCategory', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'title', 'subject', 'dueAt',
+          'difficultyLevel', 'difficultyScore', 'estimatedMinutes',
+          'priorityScore', 'priorityCategory', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.title, 1, 200) &&
+        isValidString(data.subject, 1, 80) &&
+        isValidOptionalStringField(data, 'description', 0, 2000) &&
+        data.dueAt is timestamp &&
+        isValidDifficultyPair(data.difficultyLevel, data.difficultyScore) &&
+        data.estimatedMinutes is number && data.estimatedMinutes >= 5 && data.estimatedMinutes <= 1440 &&
+        data.priorityScore is number && data.priorityScore >= 1.0 && data.priorityScore <= 4.0 &&
+        isValidPriorityCategory(data.priorityCategory) &&
+        data.status in ['todo', 'in_progress', 'completed'] &&
+        data.createdAt is timestamp &&
+        isServerTime(data.updatedAt);
+    }
+
+    function isValidStudyPlan(data) {
+      return hasOnlyAllowedFields([
+          'taskId', 'taskTitle', 'subject', 'priorityCategory',
+          'partIndex', 'totalParts', 'dateKey',
+          'startAt', 'endAt', 'durationMinutes', 'status', 'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'taskId', 'taskTitle', 'subject', 'priorityCategory',
+          'dateKey', 'startAt', 'endAt', 'durationMinutes', 'status', 'updatedAt'
+        ]) &&
+        isValidString(data.taskId, 1, 128) &&
+        isValidString(data.taskTitle, 1, 200) &&
+        isValidString(data.subject, 1, 80) &&
+        isValidPriorityCategory(data.priorityCategory) &&
+        (!('partIndex' in data) || (data.partIndex is int && data.partIndex >= 1 && data.partIndex <= 1000)) &&
+        (!('totalParts' in data) || (data.totalParts is int && data.totalParts >= 1 && data.totalParts <= 1000)) &&
+        (!('partIndex' in data && 'totalParts' in data) || data.partIndex <= data.totalParts) &&
+        isValidDateKey(data.dateKey) &&
+        data.startAt is timestamp &&
+        data.endAt is timestamp &&
+        data.endAt > data.startAt &&
+        data.durationMinutes is number && data.durationMinutes >= 15 && data.durationMinutes <= 180 &&
+        data.status in ['scheduled', 'done', 'skipped'] &&
+        isServerTime(data.updatedAt);
+    }
+
+    function isValidStudySession(data) {
+      return hasOnlyAllowedFields([
+          'taskId', 'planId', 'subject', 'startAt', 'endAt',
+          'durationMinutes', 'status', 'notes', 'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'taskId', 'startAt', 'durationMinutes', 'status', 'updatedAt'
+        ]) &&
+        isValidString(data.taskId, 1, 128) &&
+        isValidOptionalStringField(data, 'planId', 1, 128) &&
+        isValidOptionalStringField(data, 'subject', 0, 80) &&
+        data.startAt is timestamp &&
+        (!('endAt' in data) || (data.endAt is timestamp && data.endAt > data.startAt)) &&
+        data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 360 &&
+        data.status in ['scheduled', 'active', 'done', 'skipped'] &&
+        isValidOptionalStringField(data, 'notes', 0, 500) &&
+        isServerTime(data.updatedAt);
+    }
+
+    function isValidPreferences(data) {
+      return hasOnlyAllowedFields([
+          'studyDays', 'startTime', 'endTime',
+          'sessionMinutes', 'breakMinutes', 'planningDays',
+          'timezone', 'updatedAt'
+        ]) &&
+        hasRequiredFields(['updatedAt']) &&
+        (!('studyDays' in data) || (
+          data.studyDays is list &&
+          data.studyDays.size() >= 1 &&
+          data.studyDays.size() <= 7 &&
+          data.studyDays.hasOnly([0, 1, 2, 3, 4, 5, 6])
+        )) &&
+        (!('startTime' in data) || isValidTimeHHMM(data.startTime)) &&
+        (!('endTime' in data) || isValidTimeHHMM(data.endTime)) &&
+        (!('startTime' in data && 'endTime' in data) || data.startTime < data.endTime) &&
+        (!('sessionMinutes' in data) || (
+          data.sessionMinutes is number && data.sessionMinutes >= 15 && data.sessionMinutes <= 180
+        )) &&
+        (!('breakMinutes' in data) || (
+          data.breakMinutes is number && data.breakMinutes >= 0 && data.breakMinutes <= 60
+        )) &&
+        (!('planningDays' in data) || (
+          data.planningDays is number && data.planningDays >= 1 && data.planningDays <= 14
+        )) &&
+        isValidOptionalStringField(data, 'timezone', 1, 64) &&
+        isServerTime(data.updatedAt);
+    }
+
+    function isValidNotificationSettings(data) {
+      return hasOnlyAllowedFields([
+          'enabled', 'deadlineReminders', 'deadlineOffsetsHours',
+          'priorityAlerts', 'overdueReminders', 'overdueFrequencyHours',
+          'studySessionReminders', 'studySessionOffsetMinutes',
+          'foregroundSound', 'soundTone', 'vibration',
+          'quietHoursEnabled', 'quietStart', 'quietEnd',
+          'allowCriticalInQuietHours', 'updatedAt'
+        ]) &&
+        hasRequiredFields(['updatedAt']) &&
+        (!('enabled' in data) || data.enabled is bool) &&
+        (!('deadlineReminders' in data) || data.deadlineReminders is bool) &&
+        (!('deadlineOffsetsHours' in data) || (
+          data.deadlineOffsetsHours is list &&
+          data.deadlineOffsetsHours.size() <= 10 &&
+          data.deadlineOffsetsHours.hasOnly([1, 2, 3, 4, 6, 12, 24, 48, 72, 168])
+        )) &&
+        (!('priorityAlerts' in data) || data.priorityAlerts is bool) &&
+        (!('overdueReminders' in data) || data.overdueReminders is bool) &&
+        (!('overdueFrequencyHours' in data) || (
+          data.overdueFrequencyHours is number &&
+          data.overdueFrequencyHours >= 1 &&
+          data.overdueFrequencyHours <= 168
+        )) &&
+        (!('studySessionReminders' in data) || data.studySessionReminders is bool) &&
+        (!('studySessionOffsetMinutes' in data) || (
+          data.studySessionOffsetMinutes is number &&
+          data.studySessionOffsetMinutes >= 1 &&
+          data.studySessionOffsetMinutes <= 120
+        )) &&
+        (!('foregroundSound' in data) || data.foregroundSound is bool) &&
+        (!('soundTone' in data) || data.soundTone in ['gentle', 'chime', 'pop']) &&
+        (!('vibration' in data) || data.vibration is bool) &&
+        (!('quietHoursEnabled' in data) || data.quietHoursEnabled is bool) &&
+        (!('quietStart' in data) || isValidTimeHHMM(data.quietStart)) &&
+        (!('quietEnd' in data) || isValidTimeHHMM(data.quietEnd)) &&
+        (!('allowCriticalInQuietHours' in data) || data.allowCriticalInQuietHours is bool) &&
+        isServerTime(data.updatedAt);
+    }
+
+    function isValidDevice(data) {
+      return hasOnlyAllowedFields(['token', 'platform', 'userAgentShort', 'enabled', 'updatedAt']) &&
+        hasRequiredFields(['token', 'enabled', 'updatedAt']) &&
+        isValidString(data.token, 20, 4096) &&
+        isValidOptionalStringField(data, 'platform', 0, 80) &&
+        isValidOptionalStringField(data, 'userAgentShort', 0, 200) &&
+        data.enabled is bool &&
+        isServerTime(data.updatedAt);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Anonymous user profile (no email) — strictly owner-only.
+    // Client delete is denied to prevent orphaned subcollections.
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) &&
+        uidUnchanged() &&
+        isValidUser(request.resource.data, uid) &&
+        isServerTime(request.resource.data.createdAt) &&
+        isServerTime(request.resource.data.lastLoginAt);
+      allow update: if isOwner(uid) &&
+        uidNotModified() &&
+        isValidUser(request.resource.data, uid) &&
+        areImmutableFieldsUnchanged(['uid', 'authType', 'createdAt']) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastLoginAt']) ||
+          isServerTime(request.resource.data.lastLoginAt));
+      allow delete: if false;
+
+      // Tasks subcollection
+      match /tasks/{taskId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          isValidTask(request.resource.data) &&
+          isServerTime(request.resource.data.createdAt);
+        allow update: if isOwner(uid) &&
+          isValidTask(request.resource.data) &&
+          areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if isOwner(uid);
+      }
+
+      // Study plans subcollection
+      match /studyPlans/{planId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          isValidStudyPlan(request.resource.data);
+        allow update: if isOwner(uid) &&
+          isValidStudyPlan(request.resource.data) &&
+          areImmutableFieldsUnchanged(['taskId']);
+        allow delete: if isOwner(uid);
+      }
+
+      // Study sessions subcollection
+      match /studySessions/{sessionId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          isValidStudySession(request.resource.data);
+        allow update: if isOwner(uid) &&
+          isValidStudySession(request.resource.data) &&
+          areImmutableFieldsUnchanged(['taskId']);
+        allow delete: if isOwner(uid);
+      }
+
+      // Settings subcollection: allow ONLY 'preferences' and 'notifications'
+      match /settings/preferences {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidPreferences(request.resource.data);
+        allow update: if isOwner(uid) && isValidPreferences(request.resource.data);
+        allow delete: if false;
+      }
+
+      match /settings/notifications {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidNotificationSettings(request.resource.data);
+        allow update: if isOwner(uid) && isValidNotificationSettings(request.resource.data);
+        allow delete: if false;
+      }
+
+      // Registered FCM devices for multi-device push notifications
+      match /devices/{deviceId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          deviceId.size() >= 1 && deviceId.size() <= 128 &&
+          isValidDevice(request.resource.data);
+        allow update: if isOwner(uid) &&
+          isValidDevice(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+    }
+
+    // Backend-only notification deduplication & delivery logs (Admin SDK bypasses rules)
+    match /notificationLogs/{logId} {
+      allow read, write: if false;
+    }
+
+    // Default deny-all fallback for any unmatched path
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

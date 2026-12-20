@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#4F46E5">
+  <title>Jadwal Belajar — Tuntasin</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/assets/icons/favicon-32.png" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/responsive.css">
+</head>
+<body>
+  <div id="app-shell">
+    <div class="loading-state" style="min-height:100dvh">
+      <div class="spinner"></div>
+      <span>Memuat jadwal belajar...</span>
+    </div>
+  </div>
+
+  <script type="module">
+    import '/js/app.js';
+    import { requireAuth } from '/js/auth.js';
+    import {
+      listTasks,
+      listStudyPlans,
+      replaceStudyPlans,
+      updateStudySession,
+      deleteStudySession,
+      getPreferences,
+      savePreferences,
+    } from '/js/storage.js';
+    import { DAY_LABELS, generateStudySchedule, hasSessionConflict } from '/js/schedule.js';
+    import { attachForegroundMessageListener } from '/js/notifications.js';
+    import {
+      ICONS,
+      renderAppShell,
+      escapeHtml,
+      formatShortDate,
+      formatTimeWib,
+      toJakartaDateKey,
+      combineJakartaDateTime,
+      openModal,
+      confirmDialog,
+      showToast,
+    } from '/js/ui.js';
+
+    const user = await requireAuth();
+    if (!user) throw new Error('Unauthorized');
+
+    attachForegroundMessageListener(user.uid);
+
+    const state = {
+      view: 'daily', // 'daily' | 'weekly'
+      tasks: [],
+      plans: [],
+      prefs: null,
+      lastUnscheduled: [],
+    };
+
+    async function loadAll() {
+      const [tasks, plans, prefs] = await Promise.all([
+        listTasks(user.uid),
+        listStudyPlans(user.uid),
+        getPreferences(user.uid),
+      ]);
+      state.tasks = tasks;
+      state.plans = plans;
+      state.prefs = prefs;
+      renderPage();
+    }
+
+    function renderPage() {
+      const hasUrgent = state.tasks.some((t) => t.status !== 'completed' && (t.isOverdue || t.isDueSoon));
+      renderAppShell({ activeNav: 'schedule', user, showFab: false, hasUrgentAlert: hasUrgent });
+
+      const content = document.getElementById('page-content');
+      content.className = 'page-content animate-in';
+
+      const prefs = state.prefs;
+      const daySet = new Set(prefs.studyDays || []);
+      const todayKey = toJakartaDateKey(new Date());
+
+      const displayedPlans =
+        state.view === 'daily'
+          ? state.plans.filter((p) => p.dateKey === todayKey)
+          : state.plans;
+
+      // Kelompokkan sesi berdasarkan tanggal
+      const grouped = new Map();
+      displayedPlans.forEach((s) => {
+        const key = s.dateKey || toJakartaDateKey(s.startAt);
+        if (!grouped.has(key)) grouped.set(key, []);
+        grouped.get(key).push(s);
+      });
+
+      content.innerHTML = `
+        <header class="page-header">
+          <div>
+            <h1>Jadwal Belajar</h1>
+            <p>Bagi waktu belajarmu menjadi sesi terarah berdasarkan prioritas dan waktu luang.</p>
+          </div>
+          <button type="button" class="btn btn-primary" id="btn-generate">
+            ${ICONS.schedule} Buat Jadwal Belajar
+          </button>
+        </header>
+
+        <section class="card stack-sm">
+          <div class="row-between" style="flex-wrap:wrap;gap:8px">
+            <h2>Waktu Belajar Tersedia</h2>
+            <span class="text-xs text-secondary">Perencanaan ${prefs.planningDays} hari ke depan (WIB)</span>
+          </div>
+          <form id="prefs-form" class="stack-sm">
+            <div>
+              <span class="form-label" style="display:block;margin-bottom:8px">Hari belajar</span>
+              <div class="day-picker">
+                ${DAY_LABELS.map(
+                  (d) => `
+                  <label class="day-pill">
+                    <input type="checkbox" name="studyDays" value="${d.value}" ${daySet.has(d.value) ? 'checked' : ''}>
+                    ${d.short}
+                  </label>`
+                ).join('')}
+              </div>
+            </div>
+            <div class="form-grid-2">
+              <div class="form-group" style="margin-bottom:0">
+                <label class="form-label" for="p-start">Jam mulai</label>
+                <input id="p-start" name="startTime" type="time" class="input" value="${escapeHtml(prefs.startTime)}">
+              </div>
+              <div class="form-group" style="margin-bottom:0">
+                <label class="form-label" for="p-end">Jam selesai</label>
+                <input id="p-end" name="endTime" type="time" class="input" value="${escapeHtml(prefs.endTime)}">
+              </div>
+            </div>
+            <div class="form-grid-2">
+              <div class="form-group" style="margin-bottom:0">
+                <label class="form-label" for="p-session">Durasi sesi (menit)</label>
+                <input id="p-session" name="sessionMinutes" type="number" min="15" max="180" step="5" class="input" value="${prefs.sessionMinutes}">
+              </div>
+              <div class="form-group" style="margin-bottom:0">
+                <label class="form-label" for="p-break">Istirahat (menit)</label>
+                <input id="p-break" name="breakMinutes" type="number" min="0" max="60" step="5" class="input" value="${prefs.breakMinutes}">
+              </div>
+            </div>
+            <div class="row-wrap">
+              <button type="submit" class="btn btn-soft btn-sm">Simpan Preferensi Belajar</button>
+            </div>
+          </form>
+        </section>
+
+        ${
+          state.lastUnscheduled.length
+            ? `<div class="alert alert-warning" role="alert">
+                ${ICONS.alert}
+                <div class="alert-body" style="flex:1">
+                  <strong>Perhatian! Waktu belajar yang tersedia belum cukup untuk seluruh tugasmu.</strong>
+                  <ul style="margin:6px 0 0 18px;padding:0">
+                    ${state.lastUnscheduled
+                      .map(
+                        (u) => `<li><strong>${escapeHtml(u.title)}</strong> (${escapeHtml(u.subject)}) — ${escapeHtml(u.reason)}</li>`
+                      )
+                      .join('')}
+                  </ul>
+                </div>
+              </div>`
+            : ''
+        }
+
+        <div class="row-between" style="flex-wrap:wrap;gap:10px">
+          <div class="tabs" role="tablist">
+            <button type="button" class="tab-btn ${state.view === 'daily' ? 'active' : ''}" data-view="daily" role="tab">Hari Ini</button>
+            <button type="button" class="tab-btn ${state.view === 'weekly' ? 'active' : ''}" data-view="weekly" role="tab">Mingguan (${state.plans.length} sesi)</button>
+          </div>
+          <span class="text-xs text-secondary">Tugas selesai otomatis tidak dijadwalkan ulang.</span>
+        </div>
+
+        <section id="schedule-output" class="${state.view === 'weekly' && grouped.size > 1 ? 'schedule-week-grid' : 'stack-md'}">
+          ${
+            grouped.size
+              ? Array.from(grouped.entries())
+                  .map(([dateKey, items]) => {
+                    const label = dateKey === todayKey ? `Hari Ini • ${formatShortDate(dateKey + 'T12:00:00+07:00')}` : formatShortDate(dateKey + 'T12:00:00+07:00');
+                    const totalMin = items.reduce((a, b) => a + (Number(b.durationMinutes) || 0), 0);
+                    return `
+                      <div class="card session-day-group">
+                        <div class="session-day-label">
+                          <span>${escapeHtml(label)}</span>
+                          <span class="text-xs text-secondary">${totalMin} menit</span>
+                        </div>
+                        ${items
+                          .map(
+                            (s) => `
+                            <article class="session-card ${s.status === 'done' ? 'done' : s.status === 'skipped' ? 'skipped' : ''}">
+                              <div class="session-time">
+                                ${escapeHtml(formatTimeWib(s.startAt))}<br>
+                                <span class="text-xs fw-600" style="opacity:0.75">${escapeHtml(formatTimeWib(s.endAt))}</span>
+                              </div>
+                              <div class="session-body stack-xs">
+                                <div class="row-between" style="flex-wrap:wrap;gap:4px">
+                                  <span class="text-xs fw-700 text-primary">${escapeHtml(s.subject)}</span>
+                                  ${
+                                    s.status === 'done'
+                                      ? `<span class="badge badge-success">Selesai</span>`
+                                      : s.status === 'skipped'
+                                        ? `<span class="badge badge-neutral">Dilewati</span>`
+                                        : `<span class="badge badge-primary">${s.totalParts > 1 ? `Sesi ${s.partIndex}/${s.totalParts}` : 'Terjadwal'}</span>`
+                                  }
+                                </div>
+                                <div class="fw-700 text-sm">${escapeHtml(s.taskTitle)}</div>
+                                <div class="text-xs text-secondary">${s.durationMinutes} menit</div>
+                                <div class="row-wrap mt-1" style="gap:6px">
+                                  ${
+                                    s.status !== 'done'
+                                      ? `<button type="button" class="btn btn-outline btn-sm" data-s-done="${escapeHtml(s.id)}">${ICONS.check} Selesai</button>`
+                                      : ''
+                                  }
+                                  ${
+                                    s.status === 'scheduled'
+                                      ? `<button type="button" class="btn btn-outline btn-sm" data-s-skip="${escapeHtml(s.id)}">Lewati</button>`
+                                      : ''
+                                  }
+                                  <button type="button" class="btn btn-soft btn-sm" data-s-edit="${escapeHtml(s.id)}">Ubah</button>
+                                </div>
+                              </div>
+                            </article>`
+                          )
+                          .join('')}
+                      </div>`;
+                  })
+                  .join('')
+              : `<div class="empty-state">
+                  <div class="empty-state-icon">${ICONS.schedule}</div>
+                  <h3>${state.plans.length === 0 ? 'Belum ada jadwal belajar.' : 'Tidak ada sesi belajar hari ini.'}</h3>
+                  <p>${
+                    state.plans.length === 0
+                      ? 'Tekan tombol "Buat Jadwal Belajar" di atas untuk membagi tugas aktifmu ke jam belajar yang tersedia.'
+                      : 'Coba lihat tab Mingguan untuk memeriksa jadwal pada hari lain.'
+                  }</p>
+                </div>`
+          }
+        </section>
+      `;
+
+      content.querySelectorAll('.tab-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.view = btn.dataset.view;
+          renderPage();
+        });
+      });
+
+      document.getElementById('prefs-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        const studyDays = Array.from(form.querySelectorAll('input[name="studyDays"]:checked')).map((el) => Number(el.value));
+        if (!studyDays.length) {
+          showToast({ title: 'Pilih minimal 1 hari belajar', type: 'warning' });
+          return;
+        }
+        if (form.endTime.value <= form.startTime.value) {
+          showToast({ title: 'Jam selesai harus lebih lambat dari jam mulai', type: 'warning' });
+          return;
+        }
+        state.prefs = await savePreferences(user.uid, {
+          studyDays,
+          startTime: form.startTime.value,
+          endTime: form.endTime.value,
+          sessionMinutes: Number(form.sessionMinutes.value) || 45,
+          breakMinutes: Number(form.breakMinutes.value) || 10,
+          planningDays: 7,
+        });
+        showToast({ title: 'Preferensi belajar tersimpan', type: 'success' });
+      });
+
+      document.getElementById('btn-generate').addEventListener('click', async () => {
+        const activeCount = state.tasks.filter((t) => t.status !== 'completed').length;
+        if (activeCount === 0) {
+          showToast({
+            title: 'Belum ada tugas aktif',
+            message: 'Tambahkan tugas terlebih dahulu sebelum membuat jadwal belajar.',
+            type: 'warning',
+          });
+          return;
+        }
+        if (state.plans.length > 0) {
+          const ok = await confirmDialog({
+            title: 'Buat ulang jadwal belajar?',
+            message: 'Jadwal belajar sebelumnya akan diganti dengan susunan baru berdasarkan prioritas tugas aktif saat ini.',
+            confirmLabel: 'Ya, Buat Ulang',
+          });
+          if (!ok) return;
+        }
+
+        const result = generateStudySchedule(state.tasks, state.prefs);
+        if (result.error) {
+          showToast({ title: 'Preferensi belum sesuai', message: result.error, type: 'danger' });
+          return;
+        }
+        state.lastUnscheduled = result.unscheduledTasks;
+        state.plans = await replaceStudyPlans(user.uid, result.sessions);
+        state.view = 'weekly';
+
+        showToast({
+          title: result.hasShortage ? 'Jadwal dibuat dengan catatan' : 'Jadwal belajar berhasil dibuat.',
+          message: result.hasShortage
+            ? `${result.sessions.length} sesi terjadwal, ${result.unscheduledTasks.length} tugas perlu penyesuaian.`
+            : `${result.sessions.length} sesi belajar siap dijalani!`,
+          type: result.hasShortage ? 'warning' : 'success',
+        });
+        renderPage();
+      });
+
+      content.querySelectorAll('[data-s-done]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          await updateStudySession(user.uid, btn.dataset.sDone, { status: 'done' });
+          showToast({ title: 'Sesi selesai! Hebat!', type: 'success' });
+          loadAll();
+        });
+      });
+
+      content.querySelectorAll('[data-s-skip]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          await updateStudySession(user.uid, btn.dataset.sSkip, { status: 'skipped' });
+          showToast({ title: 'Sesi ditandai dilewati', type: 'info' });
+          loadAll();
+        });
+      });
+
+      content.querySelectorAll('[data-s-edit]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const s = state.plans.find((p) => p.id === btn.dataset.sEdit);
+          if (s) openEditSessionModal(s);
+        });
+      });
+    }
+
+    function openEditSessionModal(session) {
+      const modal = openModal({
+        title: 'Ubah Sesi Belajar',
+        bodyHtml: `
+          <form id="edit-session-form" class="stack-sm">
+            <div>
+              <div class="text-xs text-primary fw-700">${escapeHtml(session.subject)}</div>
+              <div class="fw-700">${escapeHtml(session.taskTitle)}</div>
+            </div>
+            <div class="form-group" style="margin-bottom:0">
+              <label class="form-label" for="es-date">Tanggal</label>
+              <input id="es-date" type="date" class="input" value="${escapeHtml(session.dateKey || toJakartaDateKey(session.startAt))}" required>
+            </div>
+            <div class="form-grid-2">
+              <div class="form-group" style="margin-bottom:0">
+                <label class="form-label" for="es-start">Jam mulai (WIB)</label>
+                <input id="es-start" type="time" class="input" value="${escapeHtml(formatTimeWib(session.startAt))}" required>
+              </div>
+              <div class="form-group" style="margin-bottom:0">
+                <label class="form-label" for="es-dur">Durasi (menit)</label>
+                <input id="es-dur" type="number" min="15" max="180" step="5" class="input" value="${session.durationMinutes}" required>
+              </div>
+            </div>
+            <div class="form-group" style="margin-bottom:0">
+              <label class="form-label" for="es-status">Status sesi</label>
+              <select id="es-status" class="select">
+                <option value="scheduled" ${session.status === 'scheduled' ? 'selected' : ''}>Terjadwal</option>
+                <option value="done" ${session.status === 'done' ? 'selected' : ''}>Selesai</option>
+                <option value="skipped" ${session.status === 'skipped' ? 'selected' : ''}>Dilewati</option>
+              </select>
+            </div>
+          </form>
+        `,
+        footerHtml: `
+          <button type="button" class="btn btn-danger-soft btn-sm" id="es-del" style="margin-right:auto">${ICONS.trash} Hapus</button>
+          <button type="button" class="btn btn-outline btn-sm" data-modal-close>Batal</button>
+          <button type="submit" form="edit-session-form" class="btn btn-primary btn-sm">Simpan</button>
+        `,
+      });
+
+      modal.backdrop.querySelector('#es-del').addEventListener('click', async () => {
+        const ok = await confirmDialog({
+          title: 'Hapus sesi ini?',
+          message: 'Sesi belajar ini akan dihapus dari jadwal.',
+          confirmLabel: 'Hapus',
+          danger: true,
+        });
+        if (!ok) return;
+        await deleteStudySession(user.uid, session.id);
+        modal.close();
+        loadAll();
+      });
+
+      modal.backdrop.querySelector('#edit-session-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const dateVal = modal.backdrop.querySelector('#es-date').value;
+        const startVal = modal.backdrop.querySelector('#es-start').value;
+        const dur = Math.max(15, Number(modal.backdrop.querySelector('#es-dur').value) || 45);
+        const status = modal.backdrop.querySelector('#es-status').value;
+
+        const startAt = combineJakartaDateTime(dateVal, startVal);
+        if (!startAt) {
+          showToast({ title: 'Tanggal atau jam tidak valid', type: 'danger' });
+          return;
+        }
+        const endAt = new Date(Date.parse(startAt) + dur * 60000).toISOString();
+
+        if (status !== 'skipped' && hasSessionConflict(state.plans, { startAt, endAt }, session.id)) {
+          showToast({
+            title: 'Jadwal bertabrakan',
+            message: 'Waktu yang dipilih bertabrakan dengan sesi belajar lain. Silakan geser jamnya.',
+            type: 'warning',
+          });
+          return;
+        }
+
+        await updateStudySession(user.uid, session.id, {
+          dateKey: dateVal,
+          startAt,
+          endAt,
+          durationMinutes: dur,
+          status,
+        });
+        showToast({ title: 'Sesi diperbarui', type: 'success' });
+        modal.close();
+        loadAll();
+      });
+    }
+
+    await loadAll();
+  </script>
+</body>
+</html>

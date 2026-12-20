@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Logo Tuntasin">
+  <defs>
+    <linearGradient id="tBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4F46E5"/>
+      <stop offset="100%" stop-color="#3730A3"/>
+    </linearGradient>
+    <linearGradient id="tCheck" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#14B8A6"/>
+      <stop offset="100%" stop-color="#0D9488"/>
+    </linearGradient>
+  </defs>
+  <!-- Rounded App Tile -->
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#tBg)"/>
+  <!-- Calendar Card -->
+  <rect x="26" y="34" width="76" height="68" rx="14" fill="#FFFFFF"/>
+  <!-- Calendar Header Band -->
+  <path d="M26 48a14 14 0 0 1 14-14h48a14 14 0 0 1 14 14v8H26v-8z" fill="#E0E7FF"/>
+  <!-- Calendar Binding Tabs -->
+  <rect x="43" y="23" width="10" height="20" rx="5" fill="#14B8A6"/>
+  <rect x="75" y="23" width="10" height="20" rx="5" fill="#14B8A6"/>
+  <!-- Subtle Calendar Dots -->
+  <circle cx="44" cy="46" r="3" fill="#4F46E5"/>
+  <circle cx="84" cy="46" r="3" fill="#4F46E5"/>
+  <!-- Bold Checkmark -->
+  <path d="M44 77l14 14 27-29" fill="none" stroke="url(#tCheck)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
